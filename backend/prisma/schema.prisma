@@ -1,0 +1,272 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum TeamRole {
+  OWNER
+  ADMIN
+  LEADER
+  MEMBER
+}
+
+enum ProjectStatus {
+  PLANNED
+  ACTIVE
+  ON_HOLD
+  COMPLETED
+  ARCHIVED
+}
+
+enum TaskStatus {
+  TODO
+  IN_PROGRESS
+  IN_REVIEW
+  COMPLETED
+  BLOCKED
+}
+
+enum TaskReviewAction {
+  SUBMITTED
+  APPROVED
+  REJECTED
+}
+
+enum Priority {
+  LOW
+  MEDIUM
+  HIGH
+  URGENT
+}
+
+model User {
+  id           String  @id @default(uuid())
+  name         String
+  email        String  @unique
+  passwordHash String
+  avatarUrl    String?
+
+  globalRole       AccountRole       @default(MEMBER)
+  managedTeams     Team[]            @relation("ManagedTeams")
+  isActive         Boolean           @default(true)
+  createdAt        DateTime          @default(now())
+  updatedAt        DateTime          @updatedAt
+  refreshTokens    RefreshToken[]
+  memberships      TeamMember[]
+  resetTokenHash   String?
+  resetTokenExpiry DateTime?
+  sentInvitations  TeamInvitation[]  @relation("InvitedBy")
+  createdTasks     Task[]            @relation("TaskCreator")
+  assignedTasks    Task[]            @relation("TaskAssignee")
+  calendarEvents   CalendarEvent[]   @relation("EventCreator")
+  timeEntries      TimeEntry[]
+  taskReviews      TaskReview[]      @relation("TaskReviewActor")
+  sentTeamMessages TeamMessage[]     @relation("TeamMessageSender")
+  teamMessageReads TeamMessageRead[]
+}
+
+model Team {
+  id          String   @id @default(uuid())
+  name        String
+  description String?
+  ownerId     String
+  manager     User     @relation("ManagedTeams", fields: [ownerId], references: [id], onDelete: Restrict)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  invitations TeamInvitation[]
+  members     TeamMember[]
+  projects    Project[]
+  events      CalendarEvent[]
+  messages    TeamMessage[]
+}
+
+model TeamMember {
+  id                    String   @id @default(uuid())
+  teamId                String
+  userId                String
+  role                  TeamRole @default(MEMBER)
+  weeklyCapacityMinutes Int      @default(2400)
+  joinedAt              DateTime @default(now())
+
+  team Team @relation(fields: [teamId], references: [id])
+  user User @relation(fields: [userId], references: [id])
+
+  @@unique([teamId, userId])
+}
+
+model Project {
+  id          String        @id @default(uuid())
+  teamId      String
+  name        String
+  description String?
+  status      ProjectStatus @default(PLANNED)
+  priority    Priority      @default(MEDIUM)
+  startDate   DateTime?
+  endDate     DateTime?
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+
+  team   Team            @relation(fields: [teamId], references: [id])
+  tasks  Task[]
+  events CalendarEvent[]
+}
+
+model Task {
+  id               String       @id @default(uuid())
+  projectId        String
+  title            String
+  description      String?
+  status           TaskStatus   @default(TODO)
+  priority         Priority     @default(MEDIUM)
+  startDate        DateTime?
+  dueDate          DateTime?
+  estimatedMinutes Int          @default(0)
+  createdById      String
+  assignedToId     String?
+  completedAt      DateTime?
+  createdAt        DateTime     @default(now())
+  updatedAt        DateTime     @updatedAt
+  reviews          TaskReview[]
+  project          Project      @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  createdBy        User         @relation("TaskCreator", fields: [createdById], references: [id])
+  assignedTo       User?        @relation("TaskAssignee", fields: [assignedToId], references: [id])
+  timeEntries      TimeEntry[]
+
+  @@index([projectId])
+  @@index([assignedToId])
+}
+
+model RefreshToken {
+  id        String    @id @default(uuid())
+  userId    String
+  tokenHash String    @unique
+  expiresAt DateTime
+  revokedAt DateTime?
+  createdAt DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id])
+
+  @@index([userId])
+}
+
+model TeamInvitation {
+  id          String    @id @default(uuid())
+  teamId      String
+  email       String
+  role        TeamRole  @default(MEMBER)
+  tokenHash   String    @unique
+  invitedById String
+  expiresAt   DateTime
+  acceptedAt  DateTime?
+  createdAt   DateTime  @default(now())
+
+  team      Team @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  invitedBy User @relation("InvitedBy", fields: [invitedById], references: [id])
+
+  @@index([teamId, email])
+}
+
+enum EventType {
+  MEETING
+  DEADLINE
+  MILESTONE
+  REMINDER
+  OTHER
+}
+
+model CalendarEvent {
+  id          String    @id @default(uuid())
+  teamId      String
+  projectId   String?
+  title       String
+  description String?
+  type        EventType @default(OTHER)
+  startAt     DateTime
+  endAt       DateTime
+  allDay      Boolean   @default(false)
+  location    String?
+  createdById String
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  team      Team     @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  project   Project? @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  createdBy User     @relation("EventCreator", fields: [createdById], references: [id])
+
+  @@index([teamId, startAt])
+  @@index([projectId])
+}
+
+model TimeEntry {
+  id              String    @id @default(uuid())
+  taskId          String
+  userId          String
+  startedAt       DateTime
+  endedAt         DateTime?
+  durationMinutes Int?
+  note            String?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  task Task @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([taskId])
+  @@index([userId, startedAt])
+}
+
+model TeamMessage {
+  id        String    @id @default(uuid())
+  teamId    String
+  senderId  String
+  content   String
+  editedAt  DateTime?
+  deletedAt DateTime?
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+
+  team   Team              @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  sender User              @relation("TeamMessageSender", fields: [senderId], references: [id], onDelete: Cascade)
+  reads  TeamMessageRead[]
+
+  @@index([teamId, createdAt])
+  @@index([senderId])
+}
+
+model TeamMessageRead {
+  id        String   @id @default(uuid())
+  messageId String
+  userId    String
+  readAt    DateTime @default(now())
+
+  message TeamMessage @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  user    User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([messageId, userId])
+  @@index([userId, readAt])
+}
+
+enum AccountRole {
+  MANAGER
+  MEMBER
+}
+
+model TaskReview {
+  id        String           @id @default(uuid())
+  taskId    String
+  actorId   String
+  action    TaskReviewAction
+  reason    String?
+  createdAt DateTime         @default(now())
+
+  task  Task @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  actor User @relation("TaskReviewActor", fields: [actorId], references: [id])
+
+  @@index([taskId])
+  @@index([actorId])
+}
